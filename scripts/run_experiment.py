@@ -67,10 +67,28 @@ def main() -> None:
     parser.add_argument("--experiment", default=None, help="实验名，默认取配置文件名")
     parser.add_argument("--uri-folder", default="mlruns", help="mlflow 落盘目录")
     parser.add_argument("--seed", type=int, default=None, help="固定随机种子（DoubleEnsemble 的特征筛选含随机置换）")
+    parser.add_argument("--topk", type=int, default=None, help="覆盖持仓数量（集中度实验用）")
+    parser.add_argument("--n-drop", type=int, default=None, help="覆盖每期换出数量")
+    parser.add_argument("--market", default=None, help="覆盖股票池（如 csi300 / csi500）")
+    parser.add_argument("--benchmark", default=None, help="覆盖基准（如 SH000300 / SH000905）")
+    parser.add_argument("--label-horizon", type=int, default=None, help="标签持有期（天），默认 1；如 5 表示未来 5 日收益")
     args = parser.parse_args()
 
     config = YAML(typ="safe", pure=True).load(Path(args.config))
     experiment = args.experiment or config.get("experiment_name") or Path(args.config).stem
+
+    strategy_kwargs = config["port_analysis_config"]["strategy"]["kwargs"]
+    if args.topk is not None:
+        strategy_kwargs["topk"] = args.topk
+    if args.n_drop is not None:
+        strategy_kwargs["n_drop"] = args.n_drop
+    if args.market is not None:
+        config["data_handler_config"]["instruments"] = args.market
+    if args.benchmark is not None:
+        config["port_analysis_config"]["backtest"]["benchmark"] = args.benchmark
+    if args.label_horizon is not None:
+        label = f"Ref($close, -{args.label_horizon + 1}) / Ref($close, -1) - 1"
+        config["task"]["dataset"]["kwargs"]["handler"]["kwargs"]["label"] = [label]
 
     if args.seed is not None:
         import random
@@ -104,7 +122,20 @@ def main() -> None:
     print(f"\n===== {experiment} =====")
     print(format_table(result, signal))
 
-    summary = {"experiment": experiment, "config": str(args.config), "signal": signal, **result}
+    summary = {
+        "experiment": experiment,
+        "config": str(args.config),
+        "overrides": {
+            "seed": args.seed,
+            "topk": args.topk,
+            "n_drop": args.n_drop,
+            "market": args.market,
+            "benchmark": args.benchmark,
+            "label_horizon": args.label_horizon,
+        },
+        "signal": signal,
+        **result,
+    }
     out_dir = ROOT / "reports"
     out_dir.mkdir(exist_ok=True)
     out_path = out_dir / f"summary_{experiment}.json"

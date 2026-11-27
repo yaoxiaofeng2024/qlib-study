@@ -88,13 +88,39 @@ def main() -> None:
     parser.add_argument("--train-years", type=int, default=5, help="滚动训练窗口年数")
     parser.add_argument("--valid-years", type=int, default=1, help="验证窗口年数")
     parser.add_argument("--seed", type=int, default=None, help="覆盖模型种子（模型需自带 seed/random_seed 参数）")
+    parser.add_argument("--market", default=None, help="覆盖股票池（如 csi300 / csi500）")
+    parser.add_argument("--benchmark", default=None, help="覆盖基准（如 SH000300 / SH000905）")
+    parser.add_argument("--label-horizon", type=int, default=None, help="标签持有期（天），默认 1")
+    parser.add_argument("--provider-uri", default=None, help="覆盖数据目录（如延长后的 cn_data_ext）")
+    parser.add_argument("--handler-end", default=None, help="覆盖 handler 的 end_time（延长数据时用）")
     args = parser.parse_args()
 
     config = YAML(typ="safe", pure=True).load(Path(args.config))
     experiment = args.experiment or Path(args.config).stem
     start_ts, end_ts = pd.Timestamp(args.start), pd.Timestamp(args.end)
 
+    if args.provider_uri is not None:
+        config["qlib_init"]["provider_uri"] = args.provider_uri
+    if args.handler_end is not None:
+        config["data_handler_config"]["end_time"] = args.handler_end
+
+    if args.market is not None:
+        config["data_handler_config"]["instruments"] = args.market
+    if args.benchmark is not None:
+        config["port_analysis_config"]["backtest"]["benchmark"] = args.benchmark
+    if args.label_horizon is not None:
+        label = f"Ref($close, -{args.label_horizon + 1}) / Ref($close, -1) - 1"
+        config["task"]["dataset"]["kwargs"]["handler"]["kwargs"]["label"] = [label]
+
     qlib.init(**config["qlib_init"])
+
+    # 回测最后一天需要「下一天」取成交价，若 end 正好是日历末日会越界，回退一天
+    from qlib.data import D
+
+    cal = D.calendar(start_time=start_ts, end_time=end_ts)
+    if len(cal) >= 2 and pd.Timestamp(cal[-1]) == end_ts:
+        end_ts = pd.Timestamp(cal[-2])
+        print(f"[rolling] 末日不可回测，结束日回退到 {end_ts.date()}")
 
     handler = init_instance_by_config(config["task"]["dataset"]["kwargs"]["handler"])
     model_cfg = copy.deepcopy(config["task"]["model"])
@@ -171,6 +197,14 @@ def main() -> None:
     summary = {
         "experiment": experiment,
         "config": str(args.config),
+        "overrides": {
+            "seed": args.seed,
+            "market": args.market,
+            "benchmark": args.benchmark,
+            "label_horizon": args.label_horizon,
+            "provider_uri": args.provider_uri,
+            "handler_end": args.handler_end,
+        },
         "rolling": {
             "start": str(start_ts.date()),
             "end": str(end_ts.date()),
