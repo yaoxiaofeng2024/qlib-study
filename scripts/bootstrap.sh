@@ -27,7 +27,7 @@ if [ ! -d "$ROOT/vendor/qlib/qlib" ]; then
     mkdir -p "$ROOT/vendor"
     git clone --depth 1 --branch "$QLIB_TAG" "$QLIB_REPO" "$ROOT/vendor/qlib" || fail "克隆 qlib 失败"
 fi
-ok "vendor/qlib 就绪（$QLIB_TAG）"
+ok "vendor/qlib 就绪（${QLIB_TAG}）"
 
 echo "== 3. 虚拟环境 =="
 if [ ! -x "$PY" ]; then
@@ -36,8 +36,13 @@ fi
 ok "Python 3.11 虚拟环境就绪"
 
 echo "== 4. 依赖 =="
-"$PY" -m pip install -q --upgrade pip setuptools wheel || fail "升级 pip 失败"
-"$PY" -m pip install -q -r "$ROOT/requirements.lock.txt" || fail "安装依赖失败"
+"$PY" -m pip install -q --upgrade pip wheel "setuptools<81" || fail "升级 pip 失败"
+# 锁文件是完整清单（含全部传递依赖），用 --no-deps 精确安装，避免重新解析。
+# 锁文件里的 -e git+...qlib 行由第 5 步单独以 vendor/qlib 安装，此处过滤掉。
+REQ_TMP="$(mktemp)"
+grep -v '^-e ' "$ROOT/requirements.lock.txt" > "$REQ_TMP"
+"$PY" -m pip install -q --no-deps -r "$REQ_TMP" || fail "安装依赖失败"
+rm -f "$REQ_TMP"
 ok "依赖安装完成"
 
 echo "== 5. qlib editable 安装 =="
